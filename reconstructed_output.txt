@@ -1,0 +1,4 @@
+
+ lows (> 98% F1) and categorize them to a respective malware type
+ (> 93% F1) and family (> 91% F1). Furthermore, the use of robust
+ features and denoising autoencoders allows MalPhase to perform

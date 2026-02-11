@@ -1,0 +1,168 @@
+
+ lows (> 98% F1) and categorize them to a respective malware type
+ (> 93% F1) and family (> 91% F1). Furthermore, the use of robust
+ features and denoising autoencoders allows MalPhase to perform
+ well on samples with varying amounts of benign traffic mixed in. Fi
+nally, MalPhase detects unseen malware samples with performance
+ comparable to that of known samples, even when interlaced with
+ benign flows to reflect realistic network environments.
+ 1 INTRODUCTION
+ The quantity of new, unique malware samples has greatly increased
+ overtheyears,fromapproximatelysixnewdailysamplesin2000[20]
+ to what a recent study estimates at 344,041 unique daily samples in
+ 2018 [53]. Today, new malware families still find widespread suc
+cess, with malware campaigns providing large economic incentives
+ to their creators and recent attacks such as WannaCry and Zeus
+ resulting in billions of dollars of losses. Many techniques have been
+ proposed in response to this rapid growth in daily threats, ranging
+ from traditional signature-based detection methods, to more recent
+ approaches based on machine learning and behavioural modeling
+ (for a good survey on the subject, the reader is referred to [19]). The
+ sub-field of malware network traffic analysis focuses on methods
+ 1Report from CSIS, McAfee: https://www.mcafee.com/enterprise/en-us/assets/reports/
+ restricted/rp-economic-impact-cybercrime.pdf
+ University of Oxford
+ Oxford, UK
+ ivan.martinovic@cs.ox.ac.uk
+ to detect malware using only network-level information. Network
+based approaches tend to provide simpler scalability and maintain
+ability compared to holistic behavioural analysis approaches, as
+ network traffic can be easily captured and analysed at a single (or a
+ few) points in the network. Network-level analysis is also more re
+silient to malware that attempts to identify and evade the detection
+ system itself, as analysis is usually performed by Network Intrusion
+ Detection Systems (NIDS) that are physically separated from the
+ monitored systems.
+ Over the last few decades, researchers have proposed many
+ different network traffic analysis approaches which can identify
+ ongoing malware communication in the network, with varying
+ degrees of success. Based on the level of granularity of the informa
+tion they require, these approaches can generally be categorized
+ as packet-level network analysis and flow-level network analysis.
+ Packet-level network analysis approaches use detailed network
+ traffic data such as individual packets or HTTP connections in
+ order to classify network streams [13]. Packet-level approaches
+ can generally reach very high performance, as the use of detailed
+ network traces enables the detection of finer differences between
+ benign and malware traffic, that are otherwise lost when using
+ aggregated network data (e.g., NetFlows [14, 43]). However, the use
+ of detailed network traces renders these approaches ill-suited to
+ real life applications, where capturing such traces at line speed is
+ challenging and expensive. Flow-level network analysis approaches
+ on the other hand use aggregated traffic flow information, which
+ can be more readily logged for analysis. However, classification
+ based on flows is considerably more difficult, with traditionally
+ mixed results due to the reduced amount of information available.
+ Approaches that rely on network flows generally have reduced
+ scope and are limited to malware detection only [18], malware type
+ classification with few families [43] or family classification only for
+ a specific malware type [14].
+ Using one of the largest datasets of malware traffic to date, in
+ this paper we revisit the topic of traffic analysis with aggregated
+ f
+ lows. We believe that the large amount of malware network data
+ that is available today from sources such as VirusTotal, combined
+ with the ability of neural networks to extract robust features from
+ such a large dataset, can allow to overcome the limitations of flow
+based analysis. We propose MalPhase, a multi-phase system that is
+ designed to cope with the limitations of flow-based analysis and
+ is able to detect malware traffic, as well as classify it to a specific
+ 1
+Michal Piskozub, Fabio De Gaspari, Frederick Barr-Smith, Luigi V. Mancini, and Ivan Martinovic
+ Flow 1
+ Sliding
+ Window
+ Flow 2
+ Flow 3
+ ...
+ Flow M
+ ...
+ +
+ Flow N
+ Extraction Module
+ Denoising
+ Autoencoder
+ Encoding
+ Binary 
+Classifier
+ Type Classifier
+ Family Classifier
+ Binary Classification Module
+ Type Classification Module
+ Family Classification Module
+ Figure 1: Detailed architecture of MalPhase. A sliding window extracts 𝑀 flows, which are encoded and compressed in a com
+pact representation. The encoded flows are ran through adenoising autoencoder to filter-out benign traffic noise. The remain
+ing malware features are passed on to the binary classifier. and successively to the type and family classifiers if the sample is
+ malicious.
+ malware type and malware family. MalPhase uses a multi-tier clas
+sification system that is responsive to short term bursts of malware
+ traffic, as well as slower, more regular malware network activity.
+ Our evaluation demonstrates that MalPhase achieves extremely
+ high performance in malware detection that is comparable or better
+ than state-of-the-art [14, 43] (> 98% F1-score), while also broaden
+ing the scope of classification to malware type (> 93% F1-score)
+ and malware family (> 91% aggregated F1-score). Finally, MalPhase
+ uses a combination of denoising autoencoders and Deep Neural
+ Network (DNN) classifiers that make it resilient to high levels of
+ noise injected in the malware traffic, as well as being able to detect
+ unseen malware samples with performance comparable to that of
+ known samples.
+ Contributions. In this paper we make the following core contri
+butions:
+ (1) We design and implement MalPhase, a multi-phase system
+ for malware detection and classification based on network
+ f
+ lows. MalPhase is able to detect a large set of malware fam
+ilies from network flows, as well as classify it to a malware
+ type and even specific malware family.
+ (2) The MalPhase system can work both as an offline analysis
+ tool, as well as online onlivedata. Thisisenabledbyitsmulti
+tier design which allows it to work on different timescales
+ in parallel.
+ (3) We evaluate MalPhase on a large, standardized malware
+ dataset, obtained from a single source. To the best of our
+ knowledge, this is one of the largest datasets of labeled mal
+ware traffic to date (∼ 1 billion flows). We assess MalPhase
+ performance in a real world setting composed of both clean
+ malware traffic as well as noisy traffic (i.e., malware traffic
+ with mixed in benign flows), assessing the robustness of our
+ system to real life conditions. We also evaluate the ability of
+ MalPhase to generalise and detect unseen malware samples,
+ even with the presence of noise.
+ 2 SYSTEMARCHITECTURE
+ MalPhase is a multi-tier, multi-phase system that combines super
+vised and unsupervised machine learning techniques to provide
+ f
+ ine-grained malware classification from aggregated network flow
+ data. Rather than analysing traffic network-wide, MalPhase works
+ on a per-host basis and supports both real-time traffic analysis as
+ well as analysis of stored network data. As depicted in Figure 1, the
+ MalPhase pipeline is comprised of a flow extraction and encoding
+ step, followed by three classification phases:
+ (1) Binary Classification Phase. In the first phase, the net
+work flows undergo a denoising step aimed at extracting
+ features linked to malicious activity, while filtering out fea
+tures arising from benign traffic. The denoised flows are then
+ input to a binary DNN classifier which categorizes them as
+ either benign or malicious.
+ (2) Malware Type Classification Phase. Flows categorized
+ as malicious in the binary phase are further input to a mul
+ticlass DNN classifier which identifies the type of malware
+ that generated the flows (e.g., worm, ransomware). Consis
+tent with other categorisations in the literature [9, 43], in
+ MalPhase we consider five types of malware: adware, ran
+somware, trojan, virus, and worm.
+ (3) Malware Family Classification Phase. In the third and
+ f
+ inal phase, malicious flows are fed to a type-specific DNN
+ classifier (e.g., ransomware classifier if the flows are classi
+f
+ ied as belonging to a ransomware in phase 2), which further
+ categorizes them into the specific malware family that gen
+erated the traffic.
+ Wedesigned the architecture of MalPhase classification modules
+ to provide robust classification that is resilient to noisy inputs,
+ due to the use of denoising autoencoders, as well as to different
+ distributions of benign and malicious traffic, thanks to the use of
+ a multi-tier system. In the following sections, we discuss in detail
+ the different components of MalPhase
